@@ -27,6 +27,9 @@ public class AdConfig
         }
     }
 
+    [JsonExtensionData]
+    public Dictionary<string, JsonElement>? AdditionalProperties { get; set; }
+
     [JsonPropertyName("viewFlag")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? ViewFlag { get; set; } = null;
@@ -134,42 +137,74 @@ public class AdConfig
 
     public string GetMessage(string languageCode = "en")
     {
-        if (!_messageElement.HasValue)
+        if (_messageElement.HasValue)
         {
-            return string.Empty;
+            var message = ReadMessageValue(_messageElement.Value, languageCode);
+            if (!string.IsNullOrWhiteSpace(message))
+                return message;
         }
 
+        // Accept any custom advertisement property name (message1, Telegram, Promo, etc.).
+        // Known AdConfig settings are excluded so values such as "all" or "de_dust2"
+        // are never mistaken for advertisement text.
+        if (AdditionalProperties != null)
+        {
+            foreach (var property in AdditionalProperties)
+            {
+                if (IsKnownConfigProperty(property.Key))
+                    continue;
+
+                var message = ReadMessageValue(property.Value, languageCode);
+                if (!string.IsNullOrWhiteSpace(message))
+                    return message;
+            }
+        }
+
+        return string.Empty;
+    }
+
+    private static bool IsKnownConfigProperty(string name)
+    {
+        return name.Equals("viewFlag", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("excludeFlag", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("map", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("interval", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("positionX", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("positionY", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("disableSound", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("onlyInWarmup", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("onlySpec", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("onDead", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("triggerAd", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("disableInterval", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("disableOrder", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("playSoundName", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("displayType", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static string ReadMessageValue(JsonElement element, string languageCode)
+    {
         try
         {
-            var element = _messageElement.Value;
             if (element.ValueKind == JsonValueKind.Object)
             {
+                if (element.TryGetProperty(languageCode, out var langMessage)
+                    && langMessage.ValueKind == JsonValueKind.String)
+                    return langMessage.GetString() ?? string.Empty;
 
-                if (element.TryGetProperty(languageCode, out var langMessage) && langMessage.ValueKind == JsonValueKind.String)
-                {
-                    var result = langMessage.GetString() ?? string.Empty;
-                    return result;
-                }
+                if (element.TryGetProperty("en", out var enMessage)
+                    && enMessage.ValueKind == JsonValueKind.String)
+                    return enMessage.GetString() ?? string.Empty;
 
-                if (element.TryGetProperty("en", out var enMessage) && enMessage.ValueKind == JsonValueKind.String)
+                foreach (var property in element.EnumerateObject())
                 {
-                    var result = enMessage.GetString() ?? string.Empty;
-                    return result;
-                }
-
-                foreach (var prop in element.EnumerateObject())
-                {
-                    if (prop.Value.ValueKind == JsonValueKind.String)
-                    {
-                        var result = prop.Value.GetString() ?? string.Empty;
-                        return result;
-                    }
+                    if (property.Value.ValueKind == JsonValueKind.String)
+                        return property.Value.GetString() ?? string.Empty;
                 }
             }
             else if (element.ValueKind == JsonValueKind.String)
             {
-                var result = element.GetString() ?? string.Empty;
-                return result;
+                return element.GetString() ?? string.Empty;
             }
         }
         catch (Exception ex)
