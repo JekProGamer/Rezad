@@ -20,50 +20,36 @@ public enum AdType
 public class AdScheduler
 {
     private readonly TimerManager _timerManager;
-    private readonly Dictionary<AdType, int> _currentIndexes = new();
-    private readonly Dictionary<AdType, List<AdConfig>> _orderedAds = new();
-
     public AdScheduler(TimerManager timerManager)
     {
         _timerManager = timerManager;
-        InitializeIndexes();
     }
 
-    private void InitializeIndexes()
+    public void ScheduleRandomAds(AdType adType, List<AdConfig> ads, Func<AdConfig, bool> canSendAd, Action<AdConfig> sendAd)
     {
-        _currentIndexes[AdType.Interval] = 0;
-        _currentIndexes[AdType.Spectator] = 0;
-        _currentIndexes[AdType.OnDead] = 0;
-    }
-
-    public void SetOrderedAds(AdType adType, List<AdConfig> ads)
-    {
-        _orderedAds[adType] = ads;
-        _currentIndexes[adType] = 0;
-    }
-
-    public void ScheduleOrderedAds(AdType adType, Func<AdConfig, bool> canSendAd, Action<AdConfig> sendAd)
-    {
-        if (!_orderedAds.ContainsKey(adType) || !_orderedAds[adType].Any())
+        if (ads == null || ads.Count == 0)
             return;
 
-        ScheduleNextOrderedAd(adType, canSendAd, sendAd);
+        ScheduleNextRandomAd(adType, ads, null, canSendAd, sendAd);
     }
 
-    private void ScheduleNextOrderedAd(AdType adType, Func<AdConfig, bool> canSendAd, Action<AdConfig> sendAd)
+    private void ScheduleNextRandomAd(AdType adType, List<AdConfig> ads, AdConfig? previousAd,
+        Func<AdConfig, bool> canSendAd, Action<AdConfig> sendAd)
     {
-        var ads = _orderedAds[adType];
-        var currentAd = ads[_currentIndexes[adType]];
+        var candidates = ads.Where(ad => !ReferenceEquals(ad, previousAd)).ToList();
+        if (candidates.Count == 0)
+            candidates = ads;
 
-        var timer = _timerManager.AddTimer(currentAd.Interval, () =>
+        var selectedAd = candidates[Random.Shared.Next(candidates.Count)];
+
+        var timer = _timerManager.AddTimer(selectedAd.Interval, () =>
         {
-            if (canSendAd(currentAd))
+            if (canSendAd(selectedAd))
             {
-                sendAd(currentAd);
+                sendAd(selectedAd);
             }
 
-            _currentIndexes[adType] = (_currentIndexes[adType] + 1) % ads.Count;
-            ScheduleNextOrderedAd(adType, canSendAd, sendAd);
+            ScheduleNextRandomAd(adType, ads, selectedAd, canSendAd, sendAd);
         });
 
         SetTimerByType(adType, timer);
@@ -146,18 +132,13 @@ public class AdService
 
         foreach (var adType in adTypes)
         {
-            var (orderedAds, unorderedAds) = GetOrderedAndUnorderedAds(adType);
+            var ads = GetAdsByType(adType)
+                .Where(ad => ad.HasValidMessage())
+                .ToList();
 
-            if (orderedAds.Any())
+            if (ads.Any())
             {
-                _adScheduler.SetOrderedAds(adType, orderedAds);
-                _adScheduler.ScheduleOrderedAds(adType, CanSendAd,
-                    ad => SendAdToPlayers(ad, GetTargetPlayersForAdType(adType, ad)));
-            }
-
-            if (unorderedAds.Any())
-            {
-                _adScheduler.ScheduleIndividualAds(unorderedAds, CanSendAd,
+                _adScheduler.ScheduleRandomAds(adType, ads, CanSendAd,
                     ad => SendAdToPlayers(ad, GetTargetPlayersForAdType(adType, ad)));
             }
         }
@@ -176,14 +157,6 @@ public class AdService
                     ad => SendAdToPlayers(ad, GetTargetPlayersForAdType(adType, ad)));
             }
         }
-    }
-
-    private (List<AdConfig> ordered, List<AdConfig> unordered) GetOrderedAndUnorderedAds(AdType adType)
-    {
-        var allAds = GetAdsByType(adType);
-        var ordered = allAds.Where(ad => !ad.DisableOrder).ToList();
-        var unordered = allAds.Where(ad => ad.DisableOrder).ToList();
-        return (ordered, unordered);
     }
 
     private List<AdConfig> GetAdsByType(AdType adType)
